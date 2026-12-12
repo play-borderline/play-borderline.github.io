@@ -1,3 +1,4 @@
+import "./ArtifactGuard";
 import "./BrowserOnlyGuard";
 import version from "resources/version.txt?raw";
 import { pullAccountSettings, startSettingsSync } from "./SettingsSync";

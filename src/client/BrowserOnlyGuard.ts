@@ -12,8 +12,14 @@ if (BROWSER_ONLY && typeof window !== "undefined") {
         : input instanceof URL
           ? input.href
           : input.url;
-    const url = new URL(raw, location.href);
-    if (url.origin !== location.origin) {
+    let url: URL;
+    try {
+      url = new URL(raw, location.href);
+    } catch {
+      return Promise.reject(new TypeError("Borderline: offline build"));
+    }
+    // Only this site's own files: no other origins and no game/API server paths.
+    if (url.origin !== location.origin || /\/(api|w\d+)\//.test(url.pathname)) {
       return Promise.reject(new TypeError("Borderline: offline build"));
     }
     return nativeFetch(input, init);

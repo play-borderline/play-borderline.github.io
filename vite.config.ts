@@ -1,8 +1,8 @@
 import tailwindcss from "@tailwindcss/vite";
+import { createHash } from "crypto";
 import fs from "fs";
 import { lookup as lookupMime } from "mrmime";
 import path from "path";
-import { createHash } from "crypto";
 import { fileURLToPath } from "url";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { createHtmlPlugin } from "vite-plugin-html";
@@ -52,6 +52,20 @@ function serveProprietaryDir(
   };
 }
 
+// Borderline: maps shipped in the artifact build (folder names in resources/maps).
+const ARTIFACT_MAPS = [
+  "world",
+  "europe",
+  "northamerica",
+  "asia",
+  "africa",
+  "oceania",
+  "britannia",
+  "italia",
+  "pangaea",
+  "mars",
+];
+
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), "");
   // terron: режим 'ya' — сборка под Яндекс/GamePush iframe. Как prod (абсолютный
@@ -64,6 +78,9 @@ export default defineConfig(({ mode, command }) => {
   // terron: офлайн нативный бандл (Apple 4.2) — prod-сборка (хеш/манифест/ассеты) +
   // ЗАПОЛНЕННЫЙ шаблон index.html (в апке нет сервера, чтобы рендерить BOOTSTRAP_CONFIG).
   const isBundle = mode === "bundle";
+  // Borderline: build for a Claude artifact (relative paths, a few maps).
+  const isArtifact = env.ARTIFACT === "1";
+  const outRoot = isArtifact ? "static-artifact" : "static";
   // terron 15.10: ОДНО время сборки на всё — и для define, и для имени
   // версионной копии воркера (versionedSimWorker ниже).
   const buildTime = Date.now();
@@ -74,6 +91,17 @@ export default defineConfig(({ mode, command }) => {
   const assetManifest: AssetManifest = isProduction
     ? buildPublicAssetManifest(sourceDirs)
     : {};
+  if (isArtifact) {
+    const keep = new Set(ARTIFACT_MAPS);
+    for (const key of Object.keys(assetManifest)) {
+      const m = /^maps\/([^/]+)\//.exec(key);
+      if (m && !keep.has(m[1])) delete assetManifest[key];
+    }
+    // Claude reserves names starting with "_", so hashed files go under res/.
+    for (const [key, value] of Object.entries(assetManifest)) {
+      assetManifest[key] = value.replace(/^\/_assets\//, "/res/");
+    }
+  }
   const cdnBase = env.CDN_BASE ?? "";
   const htmlAssetData = {
     assetManifest: JSON.stringify(assetManifest),
@@ -160,6 +188,39 @@ export default defineConfig(({ mode, command }) => {
     },
   });
 
+  // Borderline: the browser-only build talks to no server. Drop the game-portal
+  // SDK loader (it ran whenever the page sat in an iframe) and the network
+  // probes that pinged /api/lb. In the Claude build, page-level asset links
+  // are made relative, because the artifact is served from a sub-path.
+  const browserOnlyHtml = (): Plugin => ({
+    name: "borderline-browser-only-html",
+    transformIndexHtml: {
+      order: "post" as const,
+      handler(html: string) {
+        const cut = (from: string, to: string) => {
+          const a = html.indexOf(from);
+          const b = html.indexOf(to, a + 1);
+          if (a < 0 || b < 0)
+            throw new Error(`browser-only build: "${from}" not found`);
+          html = html.slice(0, a) + html.slice(b + to.length);
+        };
+        cut("<!-- terron: GamePush SDK", "</script>");
+        cut(
+          "<!-- terron: RU-THROTTLE PROBES",
+          "<!-- /terron: RU-THROTTLE PROBES -->",
+        );
+        if (isArtifact) {
+          html = html
+            .split('url("/res/')
+            .join('url("./res/')
+            .split('href="/res/')
+            .join('href="./res/');
+        }
+        return html;
+      },
+    },
+  });
+
   // terron 29.08: в bundle-режиме шаблон index.html заполняем САМИ, а не через
   // vite-plugin-html. Причина: с 21.08 у сборки ДВА входа (index + simworker), а
   // vite-plugin-html при multi-entry теряет inject-данные и падает на первой же
@@ -210,7 +271,7 @@ export default defineConfig(({ mode, command }) => {
       viteBundleFiles = Object.keys(bundle);
     },
     closeBundle() {
-      const outDir = path.join(__dirname, "static");
+      const outDir = path.join(__dirname, outRoot);
       copyRootPublicFiles(resourcesDir, outDir);
       // Run the source→hashed copy first; createHashedPublicAssetFiles iterates
       // assetManifest and expects every key to resolve to a file in resources/
@@ -255,7 +316,7 @@ export default defineConfig(({ mode, command }) => {
       setupFiles: "./tests/setup.ts",
     },
     root: "./",
-    base: isYa || isPlaygama ? "./" : "/", // ya/playgama — относительные пути
+    base: isYa || isPlaygama || isArtifact ? "./" : "/", // ya/playgama — относительные пути
     publicDir: isProduction ? false : "resources",
 
     resolve: {
@@ -274,6 +335,7 @@ export default defineConfig(({ mode, command }) => {
       // dev И офлайн-бандл заполняют шаблон index.html (BOOTSTRAP_CONFIG); чистый
       // прод — нет (рендерит сервер). В бандле gitCommit = 40 нулей (GameRecordSchema).
       ...(isPlaygama ? [playgamaHtml()] : []),
+      ...(env.BROWSER_ONLY === "1" ? [browserOnlyHtml()] : []),
       ...(isBundle || isPlaygama
         ? [
             fillTemplate({
@@ -313,6 +375,7 @@ export default defineConfig(({ mode, command }) => {
     define: {
       // Borderline: browser-only build (static hosting, singleplayer vs bots, all maps).
       __BROWSER_ONLY__: JSON.stringify(env.BROWSER_ONLY === "1"),
+      __ARTIFACT__: JSON.stringify(isArtifact),
       // Borderline: public URL of this fork's source code (AGPLv3 §13).
       __SOURCE_REPO__: JSON.stringify(env.SOURCE_REPO ?? ""),
       __ASSET_MANIFEST__: JSON.stringify(assetManifest),
@@ -321,7 +384,9 @@ export default defineConfig(({ mode, command }) => {
       // вебсокет уходил на `ws://<их-хост>/w0/lobbies`, то есть в никуда
       // (поймано живой проверкой сборки на локальном сервере). Пустая строка =
       // прежнее поведение «бери хост из адреса».
-      __GAME_HOST__: JSON.stringify(isPlaygama ? (env.GAME_HOST || "terron.io") : ""),
+      __GAME_HOST__: JSON.stringify(
+        isPlaygama ? env.GAME_HOST || "terron.io" : "",
+      ),
       // Сборка ДЛЯ КОНКРЕТНОЙ ПЛОЩАДКИ. Пусто = обычный сайт/апка. Читают
       // PayGate (там своей платёжки быть не должно) и загрузчик их SDK.
       __PLATFORM_BUILD__: JSON.stringify(isPlaygama ? "playgama" : ""),
@@ -343,7 +408,7 @@ export default defineConfig(({ mode, command }) => {
     },
 
     build: {
-      outDir: isYa ? "static-ya" : isPlaygama ? "static-playgama" : "static",
+      outDir: isYa ? "static-ya" : isPlaygama ? "static-playgama" : outRoot,
 
       emptyOutDir: true,
       assetsDir: "assets", // Sub-directory for assets
@@ -429,7 +494,6 @@ export default defineConfig(({ mode, command }) => {
     },
   };
 });
-
 
 // terron 28.09: отпечаток ядра симуляции — хэш всех исходников src/core. Одна
 // функция на клиент (define __CORE_HASH__) и на сервер (файл core-hash.txt

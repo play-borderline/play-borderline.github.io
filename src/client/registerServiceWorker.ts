@@ -2,6 +2,7 @@
 // Прекеширует оболочку приложения, чтобы игра открывалась без сети. Сами карты
 // кешируются отдельно (src/core/game/MapCache.ts). Side-effect import из Main.ts.
 
+import { IS_ARTIFACT } from "../core/Artifact";
 import { prefetchOfflineMaps } from "./OfflinePrefetch";
 import { Host } from "./PlatformHost";
 
@@ -62,6 +63,7 @@ const IS_PLATFORM_BUILD = Host.isPlatformBuild();
 
 if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
   const boot = () => {
+    if (IS_ARTIFACT) return; // Borderline: no service worker inside Claude
     // На полигоне SW не регистрируем вовсе: он для офлайна, а тут нужна
     // гарантированно свежая сборка.
     if (typeof location !== "undefined" && TEST_PATH.test(location.pathname)) {

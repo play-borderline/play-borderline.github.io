@@ -1,3 +1,4 @@
+import { artifactBase, IS_ARTIFACT } from "./Artifact";
 export type AssetManifest = Record<string, string>;
 
 function safeDecodeAssetSegment(segment: string): string {
@@ -91,6 +92,9 @@ export function buildAssetUrl(
     );
   }
 
+  if (IS_ARTIFACT && baseUrl) {
+    return `${baseUrl.replace(/\/+$/, "")}/${encodeAssetPath(normalizedPath)}`;
+  }
   return `/${encodeAssetPath(normalizedPath)}`;
 }
 
@@ -114,6 +118,7 @@ export function getAssetManifest(): AssetManifest {
 // Without this fallback, asset fetches inside workers (e.g. map binaries)
 // would silently bypass the CDN.
 export function getCdnBase(): string {
+  if (IS_ARTIFACT && typeof window !== "undefined") return artifactBase();
   if (
     typeof window !== "undefined" &&
     window.BOOTSTRAP_CONFIG?.cdnBase !== undefined
@@ -123,7 +128,42 @@ export function getCdnBase(): string {
   return globalThis.__CDN_BASE__ ?? "";
 }
 
+// Borderline in Claude: small files packed into one JSON (path -> text), so
+// the artifact stays under the viewer's file limit. Filled at startup.
+let packedAssets: Record<string, string> | null = null;
+const packedUrls = new Map<string, string>();
+
+export function setPackedAssets(pack: Record<string, string>): void {
+  packedAssets = pack;
+}
+
+function packedAssetUrl(path: string): string | null {
+  if (
+    packedAssets === null ||
+    isAbsoluteUrl(path) ||
+    /^(data|blob):/.test(path)
+  )
+    return null;
+  let key: string;
+  try {
+    key = normalizeAssetPath(path);
+  } catch {
+    return null;
+  }
+  const cached = packedUrls.get(key);
+  if (cached !== undefined) return cached;
+  const text = packedAssets[key];
+  if (text === undefined) return null;
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
+  packedUrls.set(key, url);
+  return url;
+}
+
 export function assetUrl(path: string): string {
+  if (IS_ARTIFACT) {
+    const packed = packedAssetUrl(path);
+    if (packed !== null) return packed;
+  }
   return buildAssetUrl(path, getAssetManifest(), getCdnBase());
 }
 

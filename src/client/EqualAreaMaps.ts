@@ -7,12 +7,14 @@
 import { html, LitElement } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { classicOf, equalAreaOf, GameMapType } from "../core/game/Game";
+import { IS_ARTIFACT } from "../core/Artifact";
 import { L } from "./Utils";
 
 const KEY = "terron_equal_area_maps";
 export const EQUAL_AREA_EVENT = "terron-equal-area-maps";
 
 export function equalAreaOn(): boolean {
+  if (IS_ARTIFACT) return false; // equal-area maps are not shipped there
   try {
     return localStorage.getItem(KEY) === "1";
   } catch {
