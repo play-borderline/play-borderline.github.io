@@ -99,7 +99,10 @@ export default defineConfig(({ mode, command }) => {
     }
     // Claude reserves names starting with "_", so hashed files go under res/.
     for (const [key, value] of Object.entries(assetManifest)) {
-      assetManifest[key] = value.replace(/^\/_assets\//, "/res/");
+      // Claude serves no .bin files: maps go as gzip + base64 text (see Artifact.ts).
+      assetManifest[key] = value
+        .replace(/^\/_assets\//, "/res/")
+        .replace(/\.bin$/, ".bin.txt");
     }
   }
   const cdnBase = env.CDN_BASE ?? "";
