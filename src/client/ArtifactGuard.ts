@@ -42,15 +42,20 @@ if (IS_ARTIFACT && typeof document !== "undefined") {
   }
 }
 
-// Flags ship as one file (res/flags.json). Load it before the app renders, so
-// every flag URL the app builds can come from it.
+// Flags ship in eight files (res/flags-0.json … res/flags-7.json). Load them
+// before the app renders, so every flag URL the app builds can come from them.
 if (IS_ARTIFACT && typeof window !== "undefined") {
-  try {
-    const xhr = new XMLHttpRequest();
-    xhr.open("GET", `${artifactBase()}/res/flags.json`, false);
-    xhr.send();
-    if (xhr.status === 200) setPackedAssets(JSON.parse(xhr.responseText));
-  } catch {
-    // no flags: the game still runs, flags show blank
+  const pack: Record<string, string> = {};
+  for (let i = 0; i < 8; i++) {
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", `${artifactBase()}/res/flags-${i}.json`, false);
+      xhr.send();
+      if (xhr.status !== 200) break;
+      Object.assign(pack, JSON.parse(xhr.responseText));
+    } catch {
+      break; // missing flags show blank; the game still runs
+    }
   }
+  setPackedAssets(pack);
 }
